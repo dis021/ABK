@@ -6682,6 +6682,51 @@ jobs:
               else:
                   print("[ABK] nothing to do:", hook)
           PY
+      - name: 兼容新版 KernelSU ksud 原型（删除 SUSFS 旧定义）
+        working-directory: ${{ env.KERNEL_ROOT }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          PAT = r"^void\s+ksu_handle_execveat_ksud\s*\(\s*const char \*path\s*,\s*struct user_arg_ptr \*argv\s*\)\s*$"
+          NEW = r"int\s+ksu_handle_execveat_ksud\s*\(\s*int\s*\*"
+
+          for ksu in (Path("common/drivers/kernelsu"), Path("drivers/kernelsu")):
+              hdr = ksu / "runtime" / "ksud.h"
+              src = ksu / "runtime" / "ksud_integration.c"
+              if not hdr.is_file() or not src.is_file():
+                  continue
+              if not re.search(NEW, hdr.read_text(errors="ignore")):
+                  print("[ABK] old KernelSU ksud.h, skip:", hdr)
+                  continue
+              lines = src.read_text().split("\n")
+              keep = []
+              i = 0
+              removed = 0
+              while i < len(lines):
+                  if re.match(PAT, lines[i]):
+                      depth = 0
+                      seen = False
+                      i += 1
+                      while i < len(lines):
+                          cur = lines[i]
+                          depth += cur.count("{") - cur.count("}")
+                          if "{" in cur:
+                              seen = True
+                          i += 1
+                          if seen and depth <= 0:
+                              break
+                      removed += 1
+                      continue
+                  keep.append(lines[i])
+                  i += 1
+              if removed:
+                  src.write_text("\n".join(keep))
+                  print("[ABK] removed legacy 2-arg ksu_handle_execveat_ksud:", src)
+              else:
+                  print("[ABK] legacy definition not found (ok):", src)
+          PY
       - name: 编译内核
         uses: nick-fields/retry@v4
         with:
