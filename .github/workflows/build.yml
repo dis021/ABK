@@ -6646,6 +6646,42 @@ jobs:
 
           echo "ABK Control 管理器桥接校验通过。"
 
+      - name: 兼容新版 KernelSU symbol_resolver（弱化 ABK 重复定义）
+        working-directory: ${{ env.KERNEL_ROOT }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          SYMS = (
+              "ksu_resolve_symbol_for_functable_hook",
+              "find_kernel_symbol_exact",
+              "ksu_init_symbol_resolver",
+          )
+
+          for ksu in (Path("common/drivers/kernelsu"), Path("drivers/kernelsu")):
+              resolver = ksu / "infra" / "symbol_resolver.c"
+              hook = ksu / "hook" / "lsm_hook.c"
+              if not resolver.is_file() or not hook.is_file():
+                  continue
+              rtext = resolver.read_text(errors="ignore")
+              if not all(s in rtext for s in SYMS):
+                  continue
+              text = hook.read_text()
+              new = text
+              for s in SYMS:
+                  pat = re.compile(
+                      r"(?m)^(?!\s*(?:static|extern|__attribute__|__weak))((?:void|unsigned long)[ \t]+\*?"
+                      + re.escape(s)
+                      + r")(?=\s*\()"
+                  )
+                  new = pat.sub(lambda m: "__attribute__((weak)) " + m.group(1), new)
+              if new != text:
+                  hook.write_text(new)
+                  print("[ABK] marked weak:", hook)
+              else:
+                  print("[ABK] nothing to do:", hook)
+          PY
       - name: 编译内核
         uses: nick-fields/retry@v4
         with:
